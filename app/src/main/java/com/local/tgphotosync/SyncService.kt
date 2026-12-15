@@ -76,7 +76,7 @@ class SyncService : BackupForegroundService() {
         private const val ACTION_PAUSE = "com.local.tgphotosync.PAUSE"
         private const val ACTION_END_HISTORY_PRIORITY = "com.local.tgphotosync.END_HISTORY_PRIORITY"
         private const val NOTIFICATION = 1001
-        private const val FAILURE_NOTIFICATION = 1002
+        internal const val FAILURE_NOTIFICATION = 1002
         const val EXTRA_SHOW_LOG = "com.local.tgphotosync.SHOW_LOG"
         const val EXTRA_LOG_SCOPE = "com.local.tgphotosync.LOG_SCOPE"
         const val EXTRA_LOG_PENDING = "com.local.tgphotosync.LOG_PENDING"
@@ -285,6 +285,8 @@ class SyncService : BackupForegroundService() {
 
     override fun onCreate() {
         super.onCreate()
+        // 「守护需要检查 / 守护失败」通知已取消；清掉旧版本可能留在通知栏里的那一条。
+        getSystemService(NotificationManager::class.java)?.cancel(FAILURE_NOTIFICATION)
         SyncContinuity.ensureSyncNotificationChannel(this)
     }
 
@@ -1440,41 +1442,33 @@ class SyncService : BackupForegroundService() {
         }
     }
 
+    /**
+     * 普通失败、待核对、令牌被拒不再发送通知（原「守护需要检查。打开应用查看原因与处理方式。」
+     * 通知已取消，避免从通知栏绕过访问密码进入设置）。仅保留目标被拒时的修复提示。
+     */
     private fun notifyFailure(reason: String, scope: LogMediaScope, needsVerification: Boolean = false,
         rejectedToken: Boolean = false, targetRejected: Boolean = false) {
+        if (!targetRejected) return
         synchronized(stateLock) {
             val now = SystemClock.elapsedRealtime()
             if (stopped || !manager.areNotificationsEnabled()) return
             recentFailureNotices.entries.removeAll { it.value <= now }
             if (recentFailureNotices.putIfAbsent(scope to reason, now + 60_000L) != null) return
             val intent = Intent(this, MainActivity::class.java)
-                .putExtra(EXTRA_REJECTED_TARGET, targetRejected)
+                .putExtra(EXTRA_REJECTED_TARGET, true)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra(EXTRA_SHOW_LOG, true)
                 .putExtra(EXTRA_LOG_SCOPE, scope.name)
-                .putExtra(EXTRA_LOG_PENDING, needsVerification)
-                .putExtra(EXTRA_REJECTED_TOKEN, rejectedToken)
-            val request = when {
-                targetRejected -> 40 + scope.ordinal
-                rejectedToken -> 30 + scope.ordinal
-                else -> 10 + 2 * scope.ordinal + if (needsVerification) 1 else 0
-            }
-            val open = PendingIntent.getActivity(this, request, intent, PendingIntent.FLAG_IMMUTABLE)
-            val title = when {
-                targetRejected -> R.string.divider_target_rejected_title
-                needsVerification -> R.string.sync_verification_title
-                else -> R.string.sync_failure_title
-            }
-            fun base() = NotificationCompat.Builder(this, CHANNEL)
+            val open = PendingIntent.getActivity(this, 40 + scope.ordinal, intent, PendingIntent.FLAG_IMMUTABLE)
+            val notice = NotificationCompat.Builder(this, CHANNEL)
                 .setSilent(true)
-                .setContentTitle(getString(title, getString(R.string.app_name)))
-                .setContentText(getString(if (targetRejected) R.string.divider_target_rejected_notice
-                    else R.string.trace_notification_check_log))
+                .setContentTitle(getString(R.string.divider_target_rejected_title, getString(R.string.app_name)))
+                .setContentText(getString(R.string.divider_target_rejected_notice))
                 .setSmallIcon(android.R.drawable.stat_notify_error)
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
                 .setContentIntent(open)
-            val notice = base().setVisibility(NotificationCompat.VISIBILITY_SECRET).build()
+                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                .build()
             manager.notify(FAILURE_NOTIFICATION, notice)
         }
     }

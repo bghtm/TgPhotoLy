@@ -1,6 +1,7 @@
 package com.local.tgphotosync
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -242,6 +243,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 清掉旧版本可能还在通知栏里的「守护需要检查」失败通知。
+        getSystemService(NotificationManager::class.java)?.cancel(SyncService.FAILURE_NOTIFICATION)
         homeAudio = HomeAudioActions(this, savedInstanceState, ::homePhotosRunning, ::startHomeSelection, ::openRealtimeTargetSettings) {
             homeRecordingContent.reload()
             refreshUi()
@@ -899,17 +902,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleNavigationIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_OPEN_HOME, false) == true) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(EXTRA_OPEN_HOME, false)) {
             intent.removeExtra(EXTRA_OPEN_HOME)
             goHome()
-        } else if (intent?.getBooleanExtra(SyncService.EXTRA_REJECTED_TARGET, false) == true) {
+            return
+        }
+        val wantsNavigation = intent.getBooleanExtra(SyncService.EXTRA_REJECTED_TARGET, false) ||
+            intent.getBooleanExtra(SyncService.EXTRA_REJECTED_TOKEN, false) ||
+            intent.getBooleanExtra(SyncService.EXTRA_SHOW_LOG, false)
+        if (!wantsNavigation) return
+        // 通知等外部入口进入设置、令牌、日志等页面前，先通过访问密码校验。
+        if (SettingsPasscode.unlocked || SettingsPasscode.bypassForTests) {
+            navigateFromNotification(intent)
+        } else {
+            SettingsGate.require(this, onUnlocked = { navigateFromNotification(intent) })
+        }
+    }
+
+    private fun navigateFromNotification(intent: Intent) {
+        if (intent.getBooleanExtra(SyncService.EXTRA_REJECTED_TARGET, false)) {
             val realtime = intent.getStringExtra(SyncService.EXTRA_LOG_SCOPE) == LogMediaScope.REALTIME.name
             intent.removeExtra(SyncService.EXTRA_REJECTED_TARGET)
             intent.removeExtra(SyncService.EXTRA_SHOW_LOG)
             intent.removeExtra(SyncService.EXTRA_LOG_SCOPE)
             if (realtime && !RealtimeSyncSettings.load(this).useHistory) openRealtimeTargetSettings()
             else openForwardingSettings()
-        } else if (intent?.getBooleanExtra(SyncService.EXTRA_REJECTED_TOKEN, false) == true) {
+        } else if (intent.getBooleanExtra(SyncService.EXTRA_REJECTED_TOKEN, false)) {
             val realtime = intent.getStringExtra(SyncService.EXTRA_LOG_SCOPE) != LogMediaScope.HISTORY.name
             intent.removeExtra(SyncService.EXTRA_REJECTED_TOKEN)
             intent.removeExtra(SyncService.EXTRA_LOG_SCOPE)
@@ -918,7 +937,7 @@ class MainActivity : AppCompatActivity() {
             val reason = ForwardingRoutes.credentialRejection(this, token)
             if (reason != null) openSettingsForToken(realtime, reason, error = true)
             else showPage(if (realtime) Page.BOT_TOKEN else Page.OVERVIEW, scanOverview = false)
-        } else if (intent?.getBooleanExtra(SyncService.EXTRA_SHOW_LOG, false) == true) {
+        } else if (intent.getBooleanExtra(SyncService.EXTRA_SHOW_LOG, false)) {
             intent.removeExtra(SyncService.EXTRA_SHOW_LOG)
             val scope = LogMediaScope.entries.firstOrNull { it.name == intent.getStringExtra(SyncService.EXTRA_LOG_SCOPE) }
                 ?: LogMediaScope.REALTIME

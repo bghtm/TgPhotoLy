@@ -10,6 +10,7 @@
 - 设置访问密码：新增 `SettingsPasscode`（PBKDF2-HMAC-SHA256，120000 次迭代，16 字节随机盐，只存摘要）与 `SettingsGate`（创建 / 校验 / 修改三种对话框，`dialog_passcode.xml`）。首次进入设置区创建密码，之后每次进入都校验；密码错误保持对话框并提示，连续 5 次错误关闭对话框且不进入。离开设置区、按 Home 切出应用、进程结束都会重新上锁。
 - 受保护入口：右下角侧栏按钮（点击后先校验密码，通过才展开侧栏；侧栏平时 `LOCK_MODE_LOCKED_CLOSED`，边缘滑动无效）。密码按会话生效：输过一次后，本次使用期间进入设置内部、再次展开侧栏、打开历史录音等独立页面都不再询问；只有所有界面都退到后台（`TGuardApplication` 的 Activity 计数归零，600ms 去抖）或进程结束才重新上锁。回到受保护页面时由 `SettingsGate.guardOnResume` 重新校验。此外设置页及其子页（机器人令牌、高级功能、权限），以及 `CustomizeActivity`、`RealtimeSettingsActivity`、`RecordingActivity`、`BackgroundHealthActivity`、`TelegramNetworkActivity`、`LargeFileActivity` 也在入口处校验（这些页面都不导出）。
 - 通知：常驻通知标题「TGuard 正在实时守护您的设备」，通知频道「设备守护」；恢复提醒改为「TGuard 守护已暂停」。
+- 通知入口修复：取消普通失败 / 待核对的「守护需要检查。打开应用查看原因与处理方式。」通知（`notifyFailure` 仅在 `targetRejected` 时发送），`MainActivity` / `SyncService` 启动时取消旧的 1002 通知；`handleNavigationIntent` 先经 `SettingsGate.require` 再按意图导航，防止从通知栏绕过访问密码进入设置、令牌或日志页。
 - 测试适配：仪器测试 `SyncRecoveryInstrumentation` 置 `SettingsPasscode.bypassForTests = true`（只影响离线预览包，正式包不受影响），删除 `launcher-icon` 场景与 `LauncherIconChecks`；`HomeSyncCountChecks` 不再要求统计文案可见（主界面已隐藏），`TransferAlertChecks` 改为按 visibility 校验提醒卡片。
 - 状态：仅本机静态改动，未提交、未发布。构建验证与真机核对见下方待办。
 
